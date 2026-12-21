@@ -102,9 +102,12 @@ BUILD_JOBS=8 make micropython-webassembly
 The variant enables `MICROPY_STACKLESS`: Python-to-Python calls use the
 Python stack rather than adding native WebAssembly/Asyncify call frames.
 Without it, scene construction can exceed mobile browsers' native stack
-limit before the emulator finishes initializing. `tests/test_wasm_startup.mjs`
-boots the shipped runtime, enters Dream Garden and each presentation
-checkpoint, and runs gameplay with Node's native stack limited to 256 KiB.
+limit before the emulator finishes initializing. The build also runs
+Binaryen's `wasm-opt -O2` after linking to reduce the stack use of the
+Asyncify-instrumented code, including during Python module imports.
+`tests/test_wasm_startup.mjs` boots the launcher with Node's native stack
+limited to 128 KiB, then enters Dream Garden and each presentation checkpoint
+and runs gameplay with a 256 KiB stack.
 It also checks tracing, nested exception handling and garbage collection.
 
 ## Post-deploy check

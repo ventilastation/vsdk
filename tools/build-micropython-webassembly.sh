@@ -141,14 +141,23 @@ cp "$TRACE_VARIANT_DIR/mpconfigvariant.h" "$MICROPYTHON_DIR/ports/webassembly/va
 apply_patch_once "$MICROPYTHON_DIR" "$PATCH_FILE"
 
 log "Building mpy-cross"
-bash -lc "source \"$EMSDK_DIR/emsdk_env.sh\" >/dev/null && make -C \"$MICROPYTHON_DIR/mpy-cross\" -j$BUILD_JOBS"
+MPY_CROSS_CFLAGS_EXTRA="${CFLAGS_EXTRA:-}"
+if [[ "$(uname -s)" == Darwin && "$(uname -m)" == x86_64 ]]; then
+  # Apple Clang rejects the x86 frame pointer register capture in this revision.
+  MPY_CROSS_CFLAGS_EXTRA="$MPY_CROSS_CFLAGS_EXTRA -DMICROPY_GCREGS_SETJMP=1"
+fi
+CFLAGS_EXTRA="$MPY_CROSS_CFLAGS_EXTRA" bash -lc "source \"$EMSDK_DIR/emsdk_env.sh\" >/dev/null && make -C \"$MICROPYTHON_DIR/mpy-cross\" -j$BUILD_JOBS"
 
 log "Building webassembly trace variant"
 bash -lc "source \"$EMSDK_DIR/emsdk_env.sh\" >/dev/null && make -C \"$MICROPYTHON_DIR/ports/webassembly\" VARIANT=trace -j$BUILD_JOBS"
 
+log "Optimizing WebAssembly after Asyncify instrumentation to reduce native stack use"
+"$EMSDK_DIR/upstream/bin/wasm-opt" "$MICROPYTHON_DIR/ports/webassembly/build-trace/micropython.wasm" \
+    -O2 -o "$MICROPYTHON_DIR/ports/webassembly/build-trace/micropython.optimized.wasm"
+
 log "Copying built artifacts into $OUTPUT_DIR"
 cp "$MICROPYTHON_DIR/ports/webassembly/build-trace/micropython.mjs" "$OUTPUT_DIR/micropython.mjs"
-cp "$MICROPYTHON_DIR/ports/webassembly/build-trace/micropython.wasm" "$OUTPUT_DIR/micropython.wasm"
+cp "$MICROPYTHON_DIR/ports/webassembly/build-trace/micropython.optimized.wasm" "$OUTPUT_DIR/micropython.wasm"
 
 log "Updating cache-busting version strings to $VERSION_TAG"
 update_cache_versions

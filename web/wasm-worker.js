@@ -1,8 +1,8 @@
-import { loadMicroPython } from "./vendor/micropython/micropython.mjs?v=bridge-debug-20260622T204800Z";
+import { loadMicroPython } from "./vendor/micropython/micropython.mjs?v=bridge-debug-20261221T033258Z";
 import { loadVentilagon } from "./ventilagon-native.js";
 
-const WORKER_BUILD_VERSION = "worker-debug-20260714-input-v2b";
-const MICROPYTHON_WASM_VERSION = "bridge-debug-20260622T204800Z";
+const WORKER_BUILD_VERSION = "worker-debug-20261221T033258Z";
+const MICROPYTHON_WASM_VERSION = "bridge-debug-20261221T033258Z";
 
 const DEFAULT_CONFIG = {
   micropythonWasmUrl: `./vendor/micropython/micropython.wasm?v=${MICROPYTHON_WASM_VERSION}`,
@@ -979,7 +979,8 @@ function success(id, result = null) {
 
 function failure(id, error) {
   const message = error instanceof Error ? error.message : String(error);
-  self.postMessage({ id, ok: false, error: message });
+  const errorStack = error instanceof Error ? (error.stack || null) : null;
+  self.postMessage({ id, ok: false, error: message, errorStack });
 }
 
 function postEvent(type, payload = {}) {

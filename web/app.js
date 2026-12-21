@@ -2523,9 +2523,12 @@ class BrowserHostApp {
     if (this.runtime.error) {
       runtimeBanner.hidden = false;
       runtimeBanner.classList.add("is-error");
+      const message = this.runtime.error.message || String(this.runtime.error);
+      const stack = this.runtime.error.stack;
+      const detail = stack && !stack.includes(message) ? `${message}\n${stack}` : stack || message;
       runtimeMessage.textContent = this.runtime.source === "error"
-        ? `Runtime initialization failed.\n\n${this.runtime.error.stack || this.runtime.error.message || String(this.runtime.error)}`
-        : (this.runtime.error.stack || this.runtime.error.message || String(this.runtime.error));
+        ? `Runtime initialization failed.\n\n${detail}`
+        : detail;
       return;
     }
 

@@ -13,7 +13,7 @@ class WorkerBridge {
         return;
       }
 
-      const { id, ok, result, error } = message;
+      const { id, ok, result, error, errorStack } = message;
       if (!this.pending.has(id)) {
         if (typeof message.type === "string") {
           this.emit(message.type, message);
@@ -27,7 +27,11 @@ class WorkerBridge {
       if (ok) {
         resolve(result);
       } else {
-        reject(new Error(error || "Unknown worker bridge error"));
+        const workerError = new Error(error || "Unknown worker bridge error");
+        if (errorStack) {
+          workerError.stack = errorStack;
+        }
+        reject(workerError);
       }
     };
     this.attachWorker(worker);
@@ -205,7 +209,7 @@ class WorkerBridge {
   }
 }
 
-const WORKER_SCRIPT_VERSION = "worker-debug-20260714-input-v2b";
+const WORKER_SCRIPT_VERSION = "worker-debug-20261221T033258Z";
 
 export async function createVentilastationWasmBridge(options = {}) {
   const workerUrl = options.workerUrl || new URL(`./wasm-worker.js?v=${WORKER_SCRIPT_VERSION}`, import.meta.url).href;

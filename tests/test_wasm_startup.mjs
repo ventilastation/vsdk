@@ -1,5 +1,5 @@
 // Exercise the shipped interpreter and worker, including the real game ROM.
-// A small native stack reproduces the startup overflow seen on Android.
+// Small native stacks reproduce startup overflows seen on mobile browsers.
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,17 +15,22 @@ if (!checkpoint) {
   const build = spawnSync(process.env.VSDK_TEST_PYTHON || "python3",
     ["tools/generate_web_runtime_bundle.py"], { cwd: root, encoding: "utf8" });
   assert.equal(build.status, 0, build.stderr || String(build.error));
-  for (const stage of ["finished", ...readdirSync(join(gameDir, "checkpoints")).filter(name => name.endsWith(".py"))]) {
+  for (const stage of ["launcher", "finished", ...readdirSync(join(gameDir, "checkpoints")).filter(name => name.endsWith(".py"))]) {
+    const stackSize = stage === "launcher" ? 128 : 256;
     const result = spawnSync(process.execPath,
-      ["--stack-size=256", fileURLToPath(import.meta.url), stage],
+      [`--stack-size=${stackSize}`, fileURLToPath(import.meta.url), stage],
       { cwd: root, encoding: "utf8", timeout: 30_000 });
     assert.equal(result.status, 0, `${stage}: ${result.stdout}\n${result.stderr || result.error || ""}`);
     console.log(result.stdout.trim());
   }
 } else {
+  let handleWorkerMessage;
   globalThis.self = {
     location: { href: "https://fixture.invalid/emulator/wasm-worker.js" },
-    addEventListener() {},
+    addEventListener(type, listener) {
+      assert.equal(type, "message");
+      handleWorkerMessage = listener;
+    },
     postMessage() {},
   };
   globalThis.fetch = async input => {
@@ -50,8 +55,8 @@ if (!checkpoint) {
       ventilagonModuleUrl: pathToFileURL(join(root, "web/vendor/ventilagon/ventilagon.mjs")).href,
       ventilagonWasmUrl: join(root, "web/vendor/ventilagon/ventilagon.wasm"),
       runtimeManifestUrl: "./runtime-manifest.json", runtimeBundleUrl: "./runtime-bundle.json",
-      autostartSlug: "demos.dream_garden",
-      workspaceFiles: checkpoint === "finished" ? [] : [{
+      autostartSlug: checkpoint === "launcher" ? null : "demos.dream_garden",
+      workspaceFiles: ["launcher", "finished"].includes(checkpoint) ? [] : [{
         path: "games/demos/dream_garden/code/dream_garden.py",
         content: readFileSync(join(gameDir, "checkpoints", checkpoint), "utf8"),
       }],
@@ -61,22 +66,48 @@ if (!checkpoint) {
     const snapshot = () => runtime.call("ventilastation.browser", "memory_snapshot", [true]);
     let memory = await snapshot();
     assert.equal(memory.runtime.platform, "browser");
-    assert.ok(["Title", "Game"].includes(memory.runtime.currentScene), JSON.stringify(memory));
-    if (memory.runtime.currentScene === "Title") {
-      workerHostState.joy1 = 0x10; // A enters the game, not just its title screen.
-      await runtime.step(1);
-      workerHostState.joy1 = 0;
-      await runtime.step(1);
-    }
-    memory = await snapshot();
-    const expectedScene = ["finished", "10-shared.py", "11-audio.py"].includes(checkpoint) ? "Garden" : "Game";
-    assert.equal(memory.runtime.currentScene, expectedScene);
-    const frame = await runtime.call("ventilastation.browser", "export_frame", [true]);
-    assert.ok(frame.vs2_scene instanceof Uint8Array);
-    assert.ok(frame.vs2_scene.byteLength > 0);
-    workerHostState.joy1 = 0x01; // Run gameplay and sprite updates under the same limit.
-    await runtime.step(120);
-    await runtime.exec(`
+    if (checkpoint === "launcher") {
+      assert.equal(memory.runtime.currentScene, "HighlightsMenu");
+      await runtime.step(120);
+      assert.equal((await snapshot()).runtime.currentScene, "HighlightsMenu");
+      console.log("WASM small-stack launcher startup and idle rendering");
+
+      // Pass an actual failed worker request through the browser bridge.
+      globalThis.window = {};
+      globalThis.Worker = class {
+        addEventListener(type, listener) {
+          assert.equal(type, "message");
+          self.postMessage = message => listener({ data: message });
+        }
+        postMessage(message) {
+          queueMicrotask(() => handleWorkerMessage({ data: message }));
+        }
+      };
+      const { createVentilastationWasmBridge } = await import(pathToFileURL(join(root, "web/micropython-bridge.js")).href);
+      const bridge = await createVentilastationWasmBridge({ workerUrl: "fixture" });
+      await assert.rejects(bridge.request("unsupported"), error => {
+        assert.equal(error.message, "WASM worker not initialized");
+        assert.match(error.stack, /worker\.mjs/);
+        assert.doesNotMatch(error.stack, /micropython-bridge\.js/);
+        return true;
+      });
+    } else {
+      assert.ok(["Title", "Game"].includes(memory.runtime.currentScene), JSON.stringify(memory));
+      if (memory.runtime.currentScene === "Title") {
+        workerHostState.joy1 = 0x10; // A enters the game, not just its title screen.
+        await runtime.step(1);
+        workerHostState.joy1 = 0;
+        await runtime.step(1);
+      }
+      memory = await snapshot();
+      const expectedScene = ["finished", "10-shared.py", "11-audio.py"].includes(checkpoint) ? "Garden" : "Game";
+      assert.equal(memory.runtime.currentScene, expectedScene);
+      const frame = await runtime.call("ventilastation.browser", "export_frame", [true]);
+      assert.ok(frame.vs2_scene instanceof Uint8Array);
+      assert.ok(frame.vs2_scene.byteLength > 0);
+      workerHostState.joy1 = 0x01; // Run gameplay and sprite updates under the same limit.
+      await runtime.step(120);
+      await runtime.exec(`
 import sys
 __vs_trace_calls = 0
 def __vs_trace(frame, event, arg):
@@ -104,9 +135,10 @@ assert __vs_nested(8) == 8
 sys.settrace(None)
 assert __vs_trace_calls >= 8
 `);
-    await runtime.step(1);
-    assert.ok((await snapshot()).gc.allocBytes > 0);
-    console.log(`WASM small-stack startup and gameplay: ${checkpoint}`);
+      await runtime.step(1);
+      assert.ok((await snapshot()).gc.allocBytes > 0);
+      console.log(`WASM small-stack startup and gameplay: ${checkpoint}`);
+    }
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
